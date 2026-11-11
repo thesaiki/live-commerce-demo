@@ -34,10 +34,12 @@ Activate v2 on staging first and test with a pinned edge IP (get it via `dig +sh
 
 ```bash
 curl --resolve your-hostname.akamaized.net:443:<staging edge IP> \
-  "https://your-hostname.akamaized.net/live/<app>/<stream>/llhls.m3u8"
+  "https://your-hostname.akamaized.net/live/app/stream/abr.m3u8"
 ```
 
 ## Testing
+
+Run from the `live-commerce-demo/` directory:
 
 ```bash
 node scripts/smoke-hls.mjs https://your-hostname.akamaized.net
@@ -51,4 +53,4 @@ Debug with Akamai pragma request headers: `akamai-x-cache-on, akamai-x-get-true-
 LIVE_HLS_BASE=https://your-hostname.akamaized.net/live scripts/deploy.sh
 ```
 
-`deploy.sh` accepts only `/live` (default) or `https://<host>/live`, and writes `/opt/live-commerce/web/config.js` on the VM after every rsync. The committed `web/config.js` stays `/live` for local use.
+`deploy.sh` accepts only `/live` (default) or `https://<host>/live`, and writes `/opt/live-commerce/web/config.js` on the VM after every rsync. When `LIVE_HLS_BASE` is unset it reuses the value already in that file, so plain redeploys keep the CDN path. The committed `web/config.js` stays `/live` for local use.
