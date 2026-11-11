@@ -12,7 +12,7 @@ export function hlsUrl() {
 
 export function webrtcUrl() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/live/app/stream/abr`;
+  return `${proto}//${location.host}/live/app/stream/webrtc`;
 }
 
 /**

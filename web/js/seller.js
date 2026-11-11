@@ -11,7 +11,7 @@ const stopBtn = $('stop');
 const localVideo = $('local');
 
 const host = location.hostname;
-const srtUrl = `srt://${host}:9999?streamid=default/app/stream`;
+const srtUrl = `srt://${host}:9999?streamid=default%2Fapp%2Fstream`;
 const rtmpUrl = `rtmp://${host}:1935/app/stream`;
 for (const [id, text] of [['srt-url', srtUrl], ['srt-url2', srtUrl], ['rtmp-url', rtmpUrl], ['rtmp-url2', rtmpUrl]]) {
   $(id).textContent = text;

@@ -183,6 +183,28 @@
 									<Audio>opus</Audio>
 								</Rendition>
 							</Playlist>
+							<Playlist>
+								<Name>webrtc</Name>
+								<FileName>webrtc</FileName>
+								<Options>
+									<WebRtcAutoAbr>true</WebRtcAutoAbr>
+								</Options>
+								<Rendition>
+									<Name>720p</Name>
+									<Video>v720</Video>
+									<Audio>opus</Audio>
+								</Rendition>
+								<Rendition>
+									<Name>480p</Name>
+									<Video>v480</Video>
+									<Audio>opus</Audio>
+								</Rendition>
+								<Rendition>
+									<Name>360p</Name>
+									<Video>v360</Video>
+									<Audio>opus</Audio>
+								</Rendition>
+							</Playlist>
 						</OutputProfile>
 					</OutputProfiles>
 
