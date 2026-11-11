@@ -62,8 +62,10 @@ async function post(path, body, headers = {}) {
   }
 }
 
-export async function placeBid({ lotId, amount, bidder }) {
-  return post('/api/bids', { lotId, amount, bidder }, { 'Idempotency-Key': crypto.randomUUID() });
+export async function placeBid({ lotId, amount, bidder }, idempotencyKey) {
+  const key = idempotencyKey || crypto.randomUUID();
+  const res = await post('/api/bids', { lotId, amount, bidder }, { 'Idempotency-Key': key });
+  return { ...res, key };
 }
 
 export async function sendChat({ name, text }) {

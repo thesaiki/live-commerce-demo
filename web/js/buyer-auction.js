@@ -8,6 +8,7 @@ const lots = new Map();
 let currentLotId = null;
 let clockOffset = 0;
 let bidding = false;
+let pendingBid = null; // {key, lotId, amount} kept after a retryable failure
 
 function loadName() {
   try { return localStorage.getItem(NAME_KEY) || ''; } catch { return ''; }
@@ -83,7 +84,9 @@ function applyState(state, serverNow) {
   if (typeof serverNow === 'number') clockOffset = serverNow - Date.now();
   lots.clear();
   for (const lot of state.lots || []) lots.set(lot.id, lot);
-  currentLotId = state.currentLotId || null;
+  const nextId = state.currentLotId || null;
+  if (nextId !== currentLotId) pendingBid = null;
+  currentLotId = nextId;
   renderLot();
 }
 
@@ -109,6 +112,7 @@ function onEvent(evt) {
   } else if (evt.type === 'lot') {
     lots.set(evt.lot.id, evt.lot);
     currentLotId = evt.lot.id;
+    pendingBid = null;
     $('bid-error').textContent = '';
     renderLot();
   } else if (evt.type === 'timer') {
@@ -140,8 +144,12 @@ $('bid').addEventListener('click', async () => {
   bidding = true;
   $('bid').disabled = true;
   $('bid-error').textContent = '';
-  const res = await placeBid({ lotId: lot.id, amount: nextBidAmount(lot), bidder: displayName });
+  const amount = nextBidAmount(lot);
+  const reuse = pendingBid && pendingBid.lotId === lot.id && pendingBid.amount === amount ? pendingBid.key : undefined;
+  const res = await placeBid({ lotId: lot.id, amount, bidder: displayName }, reuse);
   bidding = false;
+  const retryable = res.error && (res.error.code === 'BUS_UNAVAILABLE' || res.error.code === 'NETWORK');
+  pendingBid = retryable ? { key: res.key, lotId: lot.id, amount } : null;
   if (res.error) {
     $('bid-error').textContent = BID_ERRORS[res.error.code] || `Bid failed (${res.error.code})`;
   }
