@@ -1,5 +1,5 @@
 import { connect, nanos, type NatsConnection } from '@nats-io/transport-node';
-import { jetstream, jetstreamManager, DeliverPolicy, RetentionPolicy, StorageType } from '@nats-io/jetstream';
+import { jetstream, jetstreamManager, type JetStreamManager, DeliverPolicy, JetStreamApiCodes, JetStreamApiError, RetentionPolicy, StorageType } from '@nats-io/jetstream';
 import type { Lot } from './auction.js';
 
 export type DemoEvent =
@@ -34,6 +34,24 @@ export function createMemoryBus(): Bus {
   };
 }
 
+export function isStreamNotFound(err: unknown): boolean {
+  return err instanceof JetStreamApiError && (err.code === JetStreamApiCodes.StreamNotFound || err.status === 404);
+}
+
+type StreamCfg = Parameters<JetStreamManager['streams']['add']>[0];
+/** Update the stream, creating it only when it does not exist; any other error propagates. */
+export async function ensureStream(
+  jsm: { streams: { update: (name: string, cfg: StreamCfg) => Promise<unknown>; add: (cfg: StreamCfg) => Promise<unknown> } },
+  cfg: StreamCfg,
+): Promise<void> {
+  try {
+    await jsm.streams.update(cfg.name as string, cfg);
+  } catch (err) {
+    if (!isStreamNotFound(err)) throw err;
+    await jsm.streams.add(cfg);
+  }
+}
+
 export async function createNatsBus(url: string): Promise<Bus> {
   const nc: NatsConnection = await connect({ servers: url, maxReconnectAttempts: -1 });
   const jsm = await jetstreamManager(nc);
@@ -44,11 +62,7 @@ export async function createNatsBus(url: string): Promise<Bus> {
     storage: StorageType.File,
     duplicate_window: nanos(2 * 60 * 1000),
   };
-  try {
-    await jsm.streams.update(STREAM_NAME, cfg);
-  } catch {
-    await jsm.streams.add(cfg);
-  }
+  await ensureStream(jsm, cfg);
   const js = jetstream(nc);
   const handlers: Array<(event: DemoEvent) => void> = [];
 

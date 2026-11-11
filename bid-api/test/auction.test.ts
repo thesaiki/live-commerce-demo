@@ -69,3 +69,63 @@ describe('Auction.placeBid', () => {
     expect(a.placeBid({ lotId: 'lot-999', amount: 10, bidder: 'amy', idempotencyKey: key(), now: 1000 })).toEqual({ ok: false, code: 'NO_SUCH_LOT' });
   });
 });
+
+describe('Auction hardening', () => {
+  it('evicts the oldest idempotency key after 10,000 distinct accepted keys', () => {
+    const a = new Auction();
+    const lot = a.addLot({ title: 'x', startPrice: 1, minIncrement: 1 });
+    a.startTimer(lot.id, 1_000_000, 0);
+    // fresh lot every 500 bids keeps amounts small
+    let amount = 0;
+    let l = lot.id;
+    for (let i = 0; i <= 10_000; i++) {
+      if (i % 500 === 0) {
+        const nl = a.addLot({ title: 'x', startPrice: 1, minIncrement: 1 });
+        a.startTimer(nl.id, 1_000_000, 0);
+        l = nl.id;
+        amount = 0;
+      }
+      amount += 1;
+      const r = a.placeBid({ lotId: l, amount, bidder: 'b', idempotencyKey: `k${i}`, now: 1 });
+      expect(r.ok).toBe(true);
+    }
+    // k0 evicted (10,001 accepted keys), k1 still remembered
+    expect(a.placeBid({ lotId: l, amount: amount + 1, bidder: 'b', idempotencyKey: 'k1', now: 1 })).toEqual({
+      ok: false,
+      code: 'DUPLICATE',
+    });
+    expect(a.placeBid({ lotId: l, amount: amount + 1, bidder: 'b', idempotencyKey: 'k0', now: 1 }).ok).toBe(true);
+  });
+
+  it('DUPLICATE takes precedence over LOT_CLOSED', () => {
+    const { a, id } = setup();
+    const k = key();
+    expect(a.placeBid({ lotId: id, amount: 10, bidder: 'b', idempotencyKey: k, now: 1 }).ok).toBe(true);
+    const r = a.placeBid({ lotId: id, amount: 50, bidder: 'b', idempotencyKey: k, now: 999_999 });
+    expect(r).toEqual({ ok: false, code: 'DUPLICATE' });
+  });
+
+  it('startTimer on unknown lot returns null', () => {
+    expect(new Auction().startTimer('nope', 10, 0)).toBeNull();
+  });
+
+  it('addLot, startTimer and state return copies', () => {
+    const a = new Auction();
+    const lot = a.addLot({ title: 'Card', startPrice: 10, minIncrement: 1 });
+    lot.title = 'mutated';
+    lot.startPrice = 999;
+    expect(a.state().lots[0]?.title).toBe('Card');
+    const st = a.state();
+    st.lots[0]!.highBid = 12345;
+    st.lots.push({ ...lot });
+    st.live = true;
+    const fresh = a.state();
+    expect(fresh.lots).toHaveLength(1);
+    expect(fresh.lots[0]?.highBid).toBeNull();
+    expect(fresh.lots[0]?.startPrice).toBe(10);
+    expect(fresh.live).toBe(false);
+    const t = a.startTimer(lot.id, 10, 0)!;
+    t.endsAt = 1;
+    expect(a.state().lots[0]?.endsAt).toBe(10_000);
+  });
+});

@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import websocket from '@fastify/websocket';
 import type { WebSocket } from 'ws';
@@ -12,7 +13,34 @@ export type ServerDeps = {
   sellerKey: string;
   now?: () => number;
   logger?: FastifyBaseLogger;
+  /** WebSocket ping interval in ms (default 30000). */
+  heartbeatMs?: number;
 };
+
+export const MAX_WS_BUFFERED = 1024 * 1024;
+
+const digest = (v: string) => createHash('sha256').update(v).digest();
+/** Constant-time string comparison (digests equalise lengths). Non-strings fail closed. */
+export function safeEqual(given: unknown, expected: string): boolean {
+  if (typeof given !== 'string') return false;
+  return timingSafeEqual(digest(given), digest(expected));
+}
+
+type SendableSocket = { readyState: number; bufferedAmount: number; send(data: string): void };
+/** Sends to an open socket unless its outbound buffer is over the cap (message dropped for that socket). */
+export function sendIfWritable(
+  s: SendableSocket,
+  payload: string,
+  log?: { debug: (obj: object, msg: string) => void },
+): boolean {
+  if (s.readyState !== 1) return false;
+  if (s.bufferedAmount > MAX_WS_BUFFERED) {
+    log?.debug({ bufferedAmount: s.bufferedAmount }, 'ws backpressure: dropping message for slow client');
+    return false;
+  }
+  s.send(payload);
+  return true;
+}
 
 const BID_STATUS: Record<BidErrorCode, number> = {
   INVALID: 400,
@@ -72,7 +100,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const unpublished = new Map<string, { subject: string; event: Extract<DemoEvent, { type: 'bid' }> }>();
 
   const sellerOnly = async (req: FastifyRequest, reply: FastifyReply) => {
-    if (req.headers['x-seller-key'] !== sellerKey) {
+    if (!safeEqual(req.headers['x-seller-key'], sellerKey)) {
       return fail(reply, 401, 'UNAUTHORIZED', 'Seller key required');
     }
   };
@@ -81,15 +109,38 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const sockets = new Set<WebSocket>();
   bus.onEvent((event: DemoEvent) => {
     const payload = JSON.stringify(event);
+    for (const s of sockets) sendIfWritable(s, payload, app.log);
+  });
+
+  // Heartbeat: ping each socket; one that has not ponged since the previous tick is terminated.
+  const alive = new WeakMap<WebSocket, boolean>();
+  const heartbeat = setInterval(() => {
     for (const s of sockets) {
-      if (s.readyState === 1) s.send(payload);
+      if (alive.get(s) === false) {
+        s.terminate();
+        sockets.delete(s);
+        continue;
+      }
+      alive.set(s, false);
+      try {
+        s.ping();
+      } catch {
+        s.terminate();
+        sockets.delete(s);
+      }
     }
+  }, deps.heartbeatMs ?? 30_000);
+  heartbeat.unref();
+  app.addHook('onClose', async () => {
+    clearInterval(heartbeat);
   });
 
   void app.register(websocket);
   void app.register(async (inst) => {
     inst.get('/ws', { websocket: true }, (socket: WebSocket) => {
       sockets.add(socket);
+      alive.set(socket, true);
+      socket.on('pong', () => alive.set(socket, true));
       const drop = () => sockets.delete(socket);
       socket.on('close', drop);
       socket.on('error', drop);

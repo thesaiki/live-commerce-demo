@@ -9,12 +9,13 @@ export function createNoopRecorder(): Recorder {
 
 export function createOmeRecorder(opts: { baseUrl: string; accessToken: string }): Recorder {
   const base = opts.baseUrl.replace(/\/+$/, '');
-  const auth = `Basic ${Buffer.from(opts.accessToken).toString('base64')}`;
+  // No Authorization header at all when the token is empty (an empty Basic credential is never valid).
+  const auth = opts.accessToken === '' ? undefined : `Basic ${Buffer.from(opts.accessToken).toString('base64')}`;
 
   async function call(action: string, body: unknown): Promise<void> {
     const res = await fetch(`${base}/v1/vhosts/default/apps/app:${action}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: auth },
+      headers: { 'content-type': 'application/json', ...(auth ? { authorization: auth } : {}) },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(5000),
     });

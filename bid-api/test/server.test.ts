@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
 import { Auction } from '../src/auction.js';
 import { createMemoryBus, type Bus, type DemoEvent } from '../src/bus.js';
 import type { Recorder } from '../src/recorder.js';
-import { buildServer } from '../src/server.js';
+import { buildServer, MAX_WS_BUFFERED, safeEqual, sendIfWritable } from '../src/server.js';
 
 const KEY = 'secret';
 const seller = { 'x-seller-key': KEY };
@@ -93,6 +93,51 @@ describe('bid-api server', () => {
     expect(res.json().error.code).toBe('UNAUTHORIZED');
     const wrong = await app.inject({ method: 'POST', url, payload, headers: { 'x-seller-key': 'nope' } });
     expect(wrong.statusCode).toBe(401);
+  });
+
+  it('seller key: right -> 200, wrong/different-length/repeated header -> 401', async () => {
+    const { app } = setup();
+    const post = (headers: Record<string, string | string[]>) =>
+      app.inject({ method: 'POST', url: '/api/lots', payload: { title: 't', startPrice: 1, minIncrement: 1 }, headers });
+    expect((await post(seller)).statusCode).toBe(200);
+    expect((await post({ 'x-seller-key': 'secre' })).statusCode).toBe(401);
+    expect((await post({ 'x-seller-key': 'secret-and-more' })).statusCode).toBe(401);
+    expect((await post({ 'x-seller-key': [KEY, KEY] })).statusCode).toBe(401);
+  });
+
+  it('safeEqual fails closed for arrays/undefined', () => {
+    expect(safeEqual([KEY], KEY)).toBe(false);
+    expect(safeEqual(undefined, KEY)).toBe(false);
+    expect(safeEqual(KEY, KEY)).toBe(true);
+  });
+
+  it('sendIfWritable drops for slow sockets and closed sockets', () => {
+    const send = vi.fn();
+    const debug = vi.fn();
+    expect(sendIfWritable({ readyState: 1, bufferedAmount: 0, send }, 'x', { debug })).toBe(true);
+    expect(sendIfWritable({ readyState: 1, bufferedAmount: MAX_WS_BUFFERED + 1, send }, 'y', { debug })).toBe(false);
+    expect(sendIfWritable({ readyState: 3, bufferedAmount: 0, send }, 'z', { debug })).toBe(false);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(debug).toHaveBeenCalledOnce();
+  });
+
+  it('heartbeat terminates a client that never pongs, keeps a responsive one', async () => {
+    const bus = createMemoryBus();
+    const app = buildServer({ auction: new Auction(), bus, recorder: okRecorder(), sellerKey: KEY, heartbeatMs: 40 });
+    apps.push(app);
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const port = (app.server.address() as { port: number }).port;
+    const url = `ws://127.0.0.1:${port}/ws`;
+    const good = new WebSocket(url);
+    const dead = new WebSocket(url, { autoPong: false });
+    const closed = { good: false, dead: false };
+    good.on('close', () => (closed.good = true));
+    dead.on('close', () => (closed.dead = true));
+    await Promise.all([good, dead].map((w) => new Promise((r) => w.on('open', r))));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(closed.dead).toBe(true);
+    expect(closed.good).toBe(false);
+    good.close();
   });
 
   it('validates lot and timer input', async () => {

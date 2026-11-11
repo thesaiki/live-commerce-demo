@@ -31,10 +31,23 @@ async function main(): Promise<void> {
     : createNoopRecorder();
 
   const app = buildServer({ auction: new Auction(), bus, recorder, sellerKey, logger });
+  let shuttingDown = false;
   const shutdown = async () => {
-    await app.close();
-    await bus.close();
-    process.exit(0);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const timer = setTimeout(() => {
+      logger.error('shutdown timed out after 5s');
+      process.exit(1);
+    }, 5000);
+    timer.unref();
+    try {
+      await app.close();
+      await bus.close();
+      process.exit(0);
+    } catch (err) {
+      logger.error({ err }, 'shutdown failed');
+      process.exit(1);
+    }
   };
   process.on('SIGTERM', () => void shutdown());
   process.on('SIGINT', () => void shutdown());
