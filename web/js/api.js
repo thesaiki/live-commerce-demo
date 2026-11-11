@@ -62,6 +62,31 @@ async function post(path, body, headers = {}) {
   }
 }
 
+/**
+ * Apply a `bid` event to a lot only if it raises the price (accepted bids only ever increase;
+ * a same-key retry can be published after a higher bid). Returns true when the lot changed.
+ */
+export function applyBid(lot, evt) {
+  if (!lot || !evt || typeof evt.amount !== 'number') return false;
+  if (evt.amount <= (lot.highBid ?? 0)) return false;
+  lot.highBid = evt.amount;
+  lot.highBidder = evt.bidder;
+  return true;
+}
+
+export async function fetchState() {
+  try {
+    const res = await fetch('/api/state');
+    let json = null;
+    try { json = await res.json(); } catch { /* non-JSON body */ }
+    if (res.ok && json && json.data !== undefined) return { data: json.data, serverNow: json.serverNow ?? (json.data && json.data.serverNow) };
+    if (json && json.error) return { error: json.error, status: res.status };
+    return { error: { code: `HTTP_${res.status}`, message: `HTTP ${res.status}` }, status: res.status };
+  } catch (err) {
+    return { error: { code: 'NETWORK', message: String(err && err.message ? err.message : err) } };
+  }
+}
+
 export async function placeBid({ lotId, amount, bidder }, idempotencyKey) {
   const key = idempotencyKey || crypto.randomUUID();
   const res = await post('/api/bids', { lotId, amount, bidder }, { 'Idempotency-Key': key });

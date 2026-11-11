@@ -1,5 +1,5 @@
 // Seller auction controls, show controls and live feeds. Strings go in via textContent.
-import { connectEvents, sellerCall } from './api.js';
+import { applyBid, connectEvents, sellerCall } from './api.js';
 
 const $ = (id) => document.getElementById(id);
 const KEY_STORE = 'lc.sellerKey';
@@ -64,7 +64,7 @@ setInterval(renderLotInfo, 250);
 connectEvents((evt) => {
   if (evt.type === 'bid') {
     const lot = lots.get(evt.lotId);
-    if (lot) { lot.highBid = evt.amount; lot.highBidder = evt.bidder; }
+    applyBid(lot, evt);
     addRow('bid-list', [['who', evt.bidder], ['', `$${evt.amount}${lot ? ` on ${lot.title}` : ''}`]]);
   } else if (evt.type === 'chat') {
     addRow('chat-list', [['who', evt.name], ['', evt.text]]);

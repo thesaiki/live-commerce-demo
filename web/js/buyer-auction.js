@@ -1,5 +1,5 @@
 // Buyer lot card, bidding and chat. Every server/user string is written with textContent.
-import { connectEvents, placeBid, sendChat } from './api.js';
+import { applyBid, connectEvents, fetchState, placeBid, sendChat } from './api.js';
 
 const $ = (id) => document.getElementById(id);
 const NAME_KEY = 'lc.displayName';
@@ -107,8 +107,7 @@ function addChat(name, text) {
 function onEvent(evt) {
   if (evt.type === 'bid') {
     const lot = lots.get(evt.lotId);
-    if (lot) { lot.highBid = evt.amount; lot.highBidder = evt.bidder; }
-    if (evt.lotId === currentLotId) renderLot();
+    if (applyBid(lot, evt) && evt.lotId === currentLotId) renderLot();
   } else if (evt.type === 'lot') {
     lots.set(evt.lot.id, evt.lot);
     currentLotId = evt.lot.id;
@@ -154,6 +153,11 @@ $('bid').addEventListener('click', async () => {
     $('bid-error').textContent = BID_ERRORS[res.error.code] || `Bid failed (${res.error.code})`;
   }
   renderLot();
+  const code = res.error && res.error.code;
+  if (code === 'OUTBID' || code === 'DUPLICATE' || code === 'LOT_CLOSED') {
+    const st = await fetchState();
+    if (st.data) applyState(st.data, st.serverNow);
+  }
 });
 
 $('chat-form').addEventListener('submit', async (e) => {
