@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
 import { Auction } from '../src/auction.js';
-import { createMemoryBus, type DemoEvent } from '../src/bus.js';
+import { createMemoryBus, type Bus, type DemoEvent } from '../src/bus.js';
 import type { Recorder } from '../src/recorder.js';
 import { buildServer } from '../src/server.js';
 
@@ -292,5 +292,91 @@ describe('bid-api server', () => {
     await waitFor(() => gotBid(a) && gotBid(b));
     a.ws.close();
     b.ws.close();
+  });
+
+  describe('bus failures', () => {
+    function flaky() {
+      const inner = createMemoryBus();
+      const state = { fail: false, published: [] as Array<{ subject: string; msgId?: string }> };
+      const bus: Bus = {
+        publish: async (subject, event, msgId) => {
+          if (state.fail) throw new Error('nats down');
+          state.published.push({ subject, msgId });
+          await inner.publish(subject, event, msgId);
+        },
+        onEvent: (h) => inner.onEvent(h),
+        close: () => inner.close(),
+      };
+      const app = buildServer({ auction: new Auction(), bus, recorder: okRecorder(), sellerKey: KEY, now: () => 1_000_000 });
+      apps.push(app);
+      return { app, state };
+    }
+    const bid = (app: FastifyInstance, key = 'k1', amount = 10) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/bids',
+        headers: { 'idempotency-key': key },
+        payload: { lotId: 'lot-1', amount, bidder: 'ann' },
+      });
+
+    it('publish failure -> 503 BUS_UNAVAILABLE, state keeps the bid', async () => {
+      const { app, state } = flaky();
+      await makeLotWithTimer(app);
+      state.fail = true;
+      const res = await bid(app);
+      expect(res.statusCode).toBe(503);
+      expect(res.json().error.code).toBe('BUS_UNAVAILABLE');
+      expect((await app.inject({ method: 'GET', url: '/api/state' })).json().data.lots[0].highBid).toBe(10);
+    });
+
+    it('retry after recovery -> 200 and ws client hears the bid exactly once', async () => {
+      const { app, state } = flaky();
+      await makeLotWithTimer(app);
+      await app.listen({ port: 0, host: '127.0.0.1' });
+      const addr = app.server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : 0;
+      const msgs: Array<Record<string, unknown>> = [];
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+      ws.on('message', (m) => msgs.push(JSON.parse(m.toString()) as Record<string, unknown>));
+      await new Promise((r) => ws.on('open', r));
+      state.fail = true;
+      expect((await bid(app)).statusCode).toBe(503);
+      state.fail = false;
+      const retry = await bid(app);
+      expect(retry.statusCode).toBe(200);
+      expect(retry.json()).toEqual({ data: { accepted: true, highBid: 10 } });
+      await new Promise((r) => setTimeout(r, 100));
+      expect(msgs.filter((m) => m.type === 'bid')).toHaveLength(1);
+      expect(state.published.filter((p) => p.subject === 'bids.lot-1')[0]?.msgId).toBe('k1');
+      // now published successfully: further repeat is a plain DUPLICATE
+      expect((await bid(app)).statusCode).toBe(409);
+      ws.close();
+    });
+
+    it('retry while still failing -> 503', async () => {
+      const { app, state } = flaky();
+      await makeLotWithTimer(app);
+      state.fail = true;
+      expect((await bid(app)).statusCode).toBe(503);
+      const again = await bid(app);
+      expect(again.statusCode).toBe(503);
+      expect(again.json().error.code).toBe('BUS_UNAVAILABLE');
+    });
+
+    it('lots, timer, chat and show publish failures -> 503', async () => {
+      const { app, state } = flaky();
+      const lotId = await makeLotWithTimer(app);
+      state.fail = true;
+      const calls = [
+        app.inject({ method: 'POST', url: '/api/lots', headers: seller, payload: { title: 'x', startPrice: 1, minIncrement: 1 } }),
+        app.inject({ method: 'POST', url: '/api/timer', headers: seller, payload: { lotId, seconds: 10 } }),
+        app.inject({ method: 'POST', url: '/api/chat', payload: { name: 'a', text: 'b' } }),
+        app.inject({ method: 'POST', url: '/api/show/start', headers: seller }),
+      ];
+      for (const r of await Promise.all(calls)) {
+        expect(r.statusCode).toBe(503);
+        expect(r.json().error.code).toBe('BUS_UNAVAILABLE');
+      }
+    });
   });
 });

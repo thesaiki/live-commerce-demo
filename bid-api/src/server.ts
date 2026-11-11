@@ -30,6 +30,8 @@ function isInt(v: unknown, min: number, max: number): v is number {
 function asObject(body: unknown): Record<string, unknown> {
   return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
+const MAX_PENDING = 1000;
+
 function fail(reply: FastifyReply, status: number, code: string, message: string) {
   return reply.status(status).send({ error: { code, message } });
 }
@@ -48,6 +50,26 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     return fail(reply, status, 'INVALID', 'Malformed request');
   });
   app.setNotFoundHandler((_req, reply) => fail(reply, 404, 'NOT_FOUND', 'Not found'));
+
+  // Publish helper: false means the bus is down (caller answers 503).
+  const publish = async (
+    log: FastifyRequest['log'],
+    subject: string,
+    event: DemoEvent,
+    msgId?: string,
+  ): Promise<boolean> => {
+    try {
+      await bus.publish(subject, event, msgId);
+      return true;
+    } catch (err) {
+      log.error({ err, subject }, 'bus publish failed');
+      return false;
+    }
+  };
+  const busDown = (reply: FastifyReply) => fail(reply, 503, 'BUS_UNAVAILABLE', 'Event bus unavailable, retry');
+
+  // Accepted bids whose publish failed, keyed by Idempotency-Key, so a retry can re-publish.
+  const unpublished = new Map<string, { subject: string; event: Extract<DemoEvent, { type: 'bid' }> }>();
 
   const sellerOnly = async (req: FastifyRequest, reply: FastifyReply) => {
     if (req.headers['x-seller-key'] !== sellerKey) {
@@ -91,13 +113,26 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     }
     const at = now();
     const result = auction.placeBid({ lotId: b.lotId, amount: b.amount, bidder, idempotencyKey: key, now: at });
-    if (!result.ok) return fail(reply, BID_STATUS[result.code], result.code, `Bid rejected: ${result.code}`);
+    if (!result.ok) {
+      const pending = result.code === 'DUPLICATE' ? unpublished.get(key) : undefined;
+      if (pending) {
+        if (!(await publish(req.log, pending.subject, pending.event, key))) return busDown(reply);
+        unpublished.delete(key);
+        return { data: { accepted: true, highBid: pending.event.amount } };
+      }
+      return fail(reply, BID_STATUS[result.code], result.code, `Bid rejected: ${result.code}`);
+    }
     const highBid = result.lot.highBid as number;
-    await bus.publish(
-      `bids.${result.lot.id}`,
-      { type: 'bid', lotId: result.lot.id, amount: highBid, bidder, at },
-      key,
-    );
+    const subject = `bids.${result.lot.id}`;
+    const event = { type: 'bid', lotId: result.lot.id, amount: highBid, bidder, at } as const;
+    if (!(await publish(req.log, subject, event, key))) {
+      unpublished.set(key, { subject, event });
+      if (unpublished.size > MAX_PENDING) {
+        const oldest = unpublished.keys().next();
+        if (!oldest.done) unpublished.delete(oldest.value);
+      }
+      return busDown(reply);
+    }
     return { data: { accepted: true, highBid } };
   });
 
@@ -106,7 +141,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     const name = typeof b.name === 'string' ? b.name.trim().slice(0, 24).trim() : '';
     const text = typeof b.text === 'string' ? b.text.trim().slice(0, 280).trim() : '';
     if (name === '' || text === '') return fail(reply, 400, 'INVALID', 'name and text required');
-    await bus.publish('chat.main', { type: 'chat', name, text, at: now() });
+    if (!(await publish(req.log, 'chat.main', { type: 'chat', name, text, at: now() }))) return busDown(reply);
     return { data: { sent: true } };
   });
 
@@ -118,7 +153,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       return fail(reply, 400, 'INVALID', 'startPrice and minIncrement must be integers 1-1000000');
     }
     const lot = auction.addLot({ title, startPrice: b.startPrice, minIncrement: b.minIncrement });
-    await bus.publish('lineup.current', { type: 'lot', lot });
+    if (!(await publish(req.log, 'lineup.current', { type: 'lot', lot }))) return busDown(reply);
     return { data: lot };
   });
 
@@ -129,7 +164,9 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     }
     const lot = auction.startTimer(b.lotId, b.seconds, now());
     if (!lot || lot.endsAt === null) return fail(reply, 404, 'NO_SUCH_LOT', 'No such lot');
-    await bus.publish(`timer.${lot.id}`, { type: 'timer', lotId: lot.id, endsAt: lot.endsAt });
+    if (!(await publish(req.log, `timer.${lot.id}`, { type: 'timer', lotId: lot.id, endsAt: lot.endsAt }))) {
+      return busDown(reply);
+    }
     return { data: lot };
   });
 
@@ -142,7 +179,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       recorderError = true;
       log.warn({ err }, 'recorder unavailable');
     }
-    await bus.publish('show.state', { type: 'show', live });
+    if (!(await publish(log, 'show.state', { type: 'show', live }))) return busDown(reply);
     if (recorderError) {
       return reply.send({ data: { live }, error: { code: 'RECORDER_UNAVAILABLE', message: 'Recorder unavailable' } });
     }

@@ -19,9 +19,12 @@ async function main(): Promise<void> {
   let bus: Bus;
   if (natsUrl) {
     bus = await createNatsBus(natsUrl);
-  } else {
-    logger.warn('NATS_URL unset, using in-memory bus');
+  } else if (process.env.ALLOW_MEMORY_BUS === '1') {
+    logger.warn('NATS_URL unset and ALLOW_MEMORY_BUS=1: using in-memory bus (single process, no persistence)');
     bus = createMemoryBus();
+  } else {
+    logger.fatal('NATS_URL is required (set ALLOW_MEMORY_BUS=1 to use the in-memory bus for local dev)');
+    process.exit(1);
   }
   const recorder = omeUrl
     ? createOmeRecorder({ baseUrl: omeUrl, accessToken: process.env.OME_ACCESS_TOKEN ?? '' })
