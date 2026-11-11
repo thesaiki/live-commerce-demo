@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (gitignored). LINODE_TOKEN comes from the environment.
+admin_cidr = "203.0.113.7/32" # your public IP, for SSH
+# region              = "us-ord"
+# instance_type       = "g6-dedicated-4"
+# ssh_public_key_path = "~/.ssh/id_ed25519.pub"
+# acme_staging        = true

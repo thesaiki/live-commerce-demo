@@ -3,8 +3,8 @@ services:
     image: ovenmedialabs/ovenmediaengine:v0.21.0
     restart: unless-stopped
     environment:
-      OME_HOST_IP: ${OME_HOST_IP}
-      OME_ACCESS_TOKEN: ${OME_ACCESS_TOKEN}
+      OME_HOST_IP: ${OME_HOST_IP:?set OME_HOST_IP in .env}
+      OME_ACCESS_TOKEN: ${OME_ACCESS_TOKEN:?set OME_ACCESS_TOKEN in .env}
     volumes:
       - ./ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
       - records:/opt/ovenmediaengine/records

@@ -1,2 +1,5 @@
+*.tfstate*
+.terraform/
+terraform.tfvars
 compose/.env
 .DS_Store
