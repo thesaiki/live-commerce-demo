@@ -1,0 +1,39 @@
+services:
+  ome:
+    image: ovenmedialabs/ovenmediaengine:v0.21.0
+    restart: unless-stopped
+    environment:
+      OME_HOST_IP: ${OME_HOST_IP}
+      OME_ACCESS_TOKEN: ${OME_ACCESS_TOKEN}
+    volumes:
+      - ./ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      - records:/opt/ovenmediaengine/records
+    ports:
+      - "1935:1935"
+      - "9999:9999/udp"
+      - "3478:3478"
+      - "10000-10003:10000-10003/udp"
+      - "10000:10000/tcp"
+    # 3333 (LL-HLS/WebRTC signalling) and 8081 (API) stay on the compose network only.
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    depends_on:
+      - ome
+    environment:
+      SITE_HOST: ${SITE_HOST}
+      ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../web:/srv:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  records:
+  caddy_data:
+  caddy_config:
