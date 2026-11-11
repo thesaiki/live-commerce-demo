@@ -27,6 +27,18 @@ variable "acme_staging" {
   default     = true
 }
 
+variable "seller_key" {
+  description = "Fixed seller key for the stream-manager page. Leave unset (null) to use a generated random key. Set it in terraform.tfvars (gitignored), never in committed files."
+  type        = string
+  default     = null
+  sensitive   = true
+
+  validation {
+    condition     = var.seller_key == null || length(coalesce(var.seller_key, "x")) >= 6
+    error_message = "seller_key must be at least 6 characters."
+  }
+}
+
 variable "bucket_label" {
   description = "Object Storage bucket label. Defaults to live-commerce-replay-<random suffix>."
   type        = string
