@@ -64,6 +64,16 @@
 - **Pinned CDN scripts:** load browser libraries from jsdelivr at an exact version published at least two weeks ago, never a floating tag.
 - **Success thresholds:** bid fan-out under 500 ms between two clients; LL-HLS latency about 2–4 s.
 
+## Execution Order (operator decision, 2026-11-11)
+
+**Milestone 1: video through Akamai AMD.**
+- Run Task 3, then Task 4, Task 5, Task 6 and Task 7, each with the "Milestone 1 scope" trims stated in that task.
+- **Deferred to Milestone 2:**
+  - Task 1 and Task 2 (auction and bid-api).
+  - Every chat, bid, lot, timer or WebSocket element in Tasks 3–6, plus recording and replay. Recording is triggered through bid-api, so it waits too.
+- Review Focus items 1–5 below belong to Milestone 2.
+- The Terraform Object Storage bucket stays in Task 5, so Milestone 2 needs no infrastructure change.
+
 ## Review Focus
 
 1. **Two buyers bid the same amount at the same moment.** Exactly one is accepted; the other gets `OUTBID`. Covered by a test in Task 1.
@@ -210,6 +220,15 @@
 
 ### Task 3: Compose stack (OME, NATS, Caddy, replay-sync)
 
+> **Milestone 1 scope:**
+> - Build only the `ome` and `caddy` services, plus `Server.xml`, the `Caddyfile`, `.env.example` (only the `SITE_HOST`, `ACME_CA`, `OME_HOST_IP` and `OME_ACCESS_TOKEN` keys), `push-test-stream.sh` and `smoke-hls.mjs`.
+> - Leave out `nats`, `bid-api`, `replay-sync`, and the Caddy routes for `/api/*`, `/ws` and `/replays.json`.
+> - Keep the OME FILE publisher and API config in `Server.xml`, since it's harmless and Milestone 2 uses it.
+> - Mount `../web` read-only into Caddy. Create `web/index.html` as a one-line placeholder if Task 4 hasn't written it yet.
+> - **Step 3's check becomes:**
+>   - `docker compose ps` shows `ome` and `caddy` running.
+>   - `curl -sk -o /dev/null -w '%{http_code}' https://localhost/` returns `200`.
+
 **Files:**
 - Create in `live-commerce-demo/compose/`:
   - `docker-compose.yml`
@@ -271,6 +290,21 @@
 ---
 
 ### Task 4: Web pages (buyer, seller and WHIP)
+
+> **Milestone 1 scope:** video only. Build:
+> - `index.html` (landing page).
+> - `buyer.html`: the player, latency badge, rendition label, offline overlay with retry, and co-host WebRTC toggle.
+> - `seller.html`:
+>   - Go live via WHIP, with camera/mic pickers, the state pill and the TCP fallback.
+>   - The "You're sending" and "Buyers see" monitors.
+>   - The OBS/SRT instructions panel.
+> - `styles.css`, `whip.js`, and a minimal `player.js` that exports `attachHls(videoEl, url, { onLatency, onLevel, onOffline })`. Both pages share `player.js`.
+>
+> Leave out:
+> - `api.js` and `smoke-bids.mjs`.
+> - The lot card, bid button, chat, seller key field, show controls, lot/timer form, feeds and replay list.
+>
+> **Step 1 becomes:** write `whip.js` and `player.js`. **Step 3 drops** the chat and bid checks and keeps the playback, latency and console checks.
 
 **Files:**
 - Create in `live-commerce-demo/web/`: `index.html` (landing page with two links), `buyer.html`, `seller.html`, `styles.css`
@@ -389,6 +423,11 @@
 ---
 
 ### Task 6: Deploy to Linode and remote verification (needs operator approval)
+
+> **Milestone 1 scope:**
+> - Skip Step 4 (`smoke-bids`).
+> - In Step 2, check `curl -s -o /dev/null -w '%{http_code}' https://<site_host>/` returns 200, instead of `/api/health`.
+> - In Step 6, skip the start/stop-show and replay checks.
 
 **Gate:** the operator must explicitly approve `terraform apply` in chat. It creates billable resources, about $36/mo plus $5/mo.
 
