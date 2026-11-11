@@ -3,7 +3,7 @@
 // --no-hold-check skips the assertion that the blocking reload was held >= 100 ms.
 const base = process.argv.slice(2).find((a) => !a.startsWith('--'));
 if (!base) {
-  console.error('usage: smoke-hls.mjs <baseUrl>');
+  console.error('usage: smoke-hls.mjs <baseUrl> [--no-hold-check]');
   process.exit(1);
 }
 
@@ -62,12 +62,19 @@ try {
     assert(m, `cannot parse msn/part from ${lns[lastIdx]}`);
     const lastMsn = parseInt(m[1], 10);
     const lastPart = parseInt(m[2], 10);
-    // Segment complete if an #EXTINF follows the last part, or it was the last part that fits in the segment.
-    const extinf = lns.slice(lastIdx + 1).find((l) => l.startsWith('#EXTINF:'));
-    const segDur = extinf ? parseFloat(extinf.slice(8)) : NaN;
-    const partsPerSeg = Number.isFinite(segDur) ? Math.round(segDur / partTarget) : Infinity;
-    const complete = Boolean(extinf) || lastPart + 1 >= partsPerSeg;
-    return complete ? { msn: lastMsn + 1, part: 0 } : { msn: lastMsn, part: lastPart + 1 };
+    // Prefer the server's own hint: the preload hint is by definition the next part.
+    const hint = text.match(/#EXT-X-PRELOAD-HINT:[^\n]*TYPE=PART[^\n]*URI="[^"]*part_\d+_(\d+)_(\d+)_/);
+    if (hint) return { msn: parseInt(hint[1], 10), part: parseInt(hint[2], 10) };
+    // Fallback: segment complete if an #EXTINF follows the last part, or lastPart+1 reaches the
+    // parts-per-segment count observed on an earlier complete segment.
+    if (lns.slice(lastIdx + 1).some((l) => l.startsWith('#EXTINF:'))) return { msn: lastMsn + 1, part: 0 };
+    const counts = new Map();
+    for (const l of lns) {
+      const pm = l.startsWith('#EXT-X-PART:') && l.match(/URI="[^"]*part_\d+_(\d+)_(\d+)_/);
+      if (pm && parseInt(pm[1], 10) !== lastMsn) counts.set(pm[1], (counts.get(pm[1]) || 0) + 1);
+    }
+    const partsPerSeg = counts.size ? Math.max(...counts.values()) : Infinity;
+    return lastPart + 1 >= partsPerSeg ? { msn: lastMsn + 1, part: 0 } : { msn: lastMsn, part: lastPart + 1 };
   }
 
   let held = 0;
