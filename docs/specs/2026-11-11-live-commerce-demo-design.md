@@ -86,7 +86,7 @@ SRT/RTMP from OBS or ffmpeg is still supported for scripted tests and for higher
 ### Bid data flow
 
 1. Buyer clicks Bid. The client sends `POST /api/bids {lotId, amount, bidder}` with an `Idempotency-Key` header (UUID).
-2. bid-api checks that the lot is open (timer still running), that `amount > highBid + minIncrement`, and that the key has not been seen before (in-memory LRU plus a JetStream dedup window via `Nats-Msg-Id`).
+2. bid-api checks that the lot is open (timer still running), that `amount` is at least `startPrice` for the first bid and at least `highBid + minIncrement` for later bids, and that the key has not been seen before (in-memory LRU plus a JetStream dedup window via `Nats-Msg-Id`).
 3. bid-api publishes to `bids.<lotId>` and updates its in-memory state for that lot.
 4. A JetStream consumer in bid-api fans the bid out to every WebSocket client as `{type:"bid", ...}`.
 5. The response is `{data:{accepted:true, highBid}}` or `{error:{code:"OUTBID"|"DUPLICATE"|"LOT_CLOSED"}}`.

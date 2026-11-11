@@ -45,6 +45,8 @@
   | v480 | 854×480 | 1,200,000 |
   | v360 | 640×360 | 700,000 |
 
+  *As built:* only Width is set (720/480/360), so OME preserves the source aspect ratio (portrait 720x1280 / 480x856 / 360x640; landscape 720x408 / 480x272 / 360x204).
+
   All renditions: H.264, preset `faster`, 30 fps. Audio: AAC 128k (LL-HLS) and Opus 128k (WebRTC). Playlist name `abr`.
 - **Public URLs:**
 
@@ -219,6 +221,8 @@
 ---
 
 ### Task 3: Compose stack (OME, NATS, Caddy, replay-sync)
+
+> **As built:** NATS is configured with command flags (`-js -sd /data -m 8222`) instead of `compose/nats/nats.conf`. Recording and replay (`replay-sync`) remain deferred.
 
 > **Milestone 1 scope:**
 > - Build only the `ome` and `caddy` services, plus `Server.xml`, the `Caddyfile`, `.env.example` (only the `SITE_HOST`, `ACME_CA`, `OME_HOST_IP` and `OME_ACCESS_TOKEN` keys), `push-test-stream.sh` and `smoke-hls.mjs`.

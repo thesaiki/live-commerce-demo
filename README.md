@@ -16,7 +16,14 @@ cp .env.example .env        # defaults target localhost
 docker compose up -d --build
 ```
 
-Open https://localhost/ (Caddy internal CA; accept the warning). Push a test stream with `scripts/push-test-stream.sh localhost srt` (portrait 720x1280 by default; add `landscape` as a third arg for 1280x720). The transcode ladder sets only Width (720/480/360) so OME keeps the source aspect ratio: portrait gives 720x1280 / 480x854 / 360x640, landscape stays unsquashed.
+Open https://localhost/ (Caddy internal CA; accept the warning). Push a test stream with `scripts/push-test-stream.sh localhost srt` (portrait 720x1280 by default; add `landscape` as a third arg for 1280x720). The transcode ladder sets only Width (720/480/360), so OME preserves the source aspect ratio and rounds heights to multiples of 8:
+
+| Source | Renditions |
+|--------|------------|
+| Portrait (default) | 720x1280 / 480x856 / 360x640 |
+| Landscape | 720x408 / 480x272 / 360x204 |
+
+A phone that currently sends landscape renders as a letterboxed strip in the 9:16 player; hold the phone upright.
 
 ## Deploy to Akamai Cloud
 
@@ -69,12 +76,30 @@ terraform -chdir=infra output -raw seller_key
 
 `deploy.sh` excludes `node_modules/` and `dist/` when syncing `bid-api/`; the image builds on the VM. Bid recording to OME and replay sync are not wired yet.
 
+### Auction state
+
+Lots, bids and the live flag are held in `bid-api` memory. Any `bid-api` restart resets the auction and lot ids restart at `lot-1`. Restart triggers include `deploy.sh` runs that change `bid-api` (it rebuilds and recreates the container), a crash, and a VM reboot. JetStream retains the bid history, but nothing replays it into the auction.
+
+Operational rule: do not redeploy `bid-api` after creating lots before a session, and recreate the lot after any restart.
+
+### Smoke tests
+
+| Script | Usage | Notes |
+|--------|-------|-------|
+| `scripts/smoke-hls.mjs` | `node scripts/smoke-hls.mjs <baseUrl> [--no-hold-check]` | The blocking-reload hold check fails when a stale CDN cache answers instead of the origin; `--no-hold-check` skips it. |
+| `scripts/smoke-bids.mjs` | `node scripts/smoke-bids.mjs <baseUrl> <sellerKey>` | Requires Node 22+ (global `WebSocket`). **Warning:** it creates a real lot and makes it current. Never run it during a live show. |
+
 ## Demo script
 
 1. Open the seller page on a phone (`https://<ip>.nip.io/seller.html`) and start streaming (browser WHIP), or push SRT to `srt://<ip>:9999?streamid=default%2Fapp%2Fstream` from an encoder app.
-2. Have two buyers in different cities open `https://<ip>.nip.io/buyer.html` on their devices.
-3. Confirm LL-HLS playback with low latency and that quality adapts (ABR) when one buyer throttles their network.
-4. Narrate: origin is a single VM in Chicago; with Akamai AMD in front, buyers pull from nearby edges.
+2. Obtain the seller key in a terminal (not in a shared chat): `terraform -chdir=infra output -raw seller_key`. Enter it on `seller.html`.
+3. Optionally select **Go live**, then add a lot (title, start price, minimum increment) and select **Start 30 s timer**.
+4. Have two buyers in different cities (for example San Francisco and Toronto) open `https://<ip>.nip.io/buyer.html` on their devices, set a display name and place bids.
+5. Observe the high bid, high bidder and bid feed updating on every device. A bid placed after the timer ends is rejected with the lot shown as closed.
+6. Confirm LL-HLS playback with low latency and that quality adapts (ABR) when one buyer throttles their network.
+7. Narrate: origin is a single VM in Chicago; with Akamai AMD in front, buyers pull from nearby edges.
+
+Create lots only after the last `bid-api` deploy (see [Auction state](#auction-state)).
 
 ## Latency record
 
@@ -84,6 +109,7 @@ terraform -chdir=infra output -raw seller_key
 | Via Akamai AMD property v1 | 6.6 s | Cache key ignores `_HLS_msn` / `_HLS_part`, so blocking reloads are answered from cache in about 50 ms instead of being held until the part exists |
 | WebRTC co-host | Plays (sub-second, not measured) | Direct to the VM, not via the CDN |
 | Local LL-HLS (Docker Desktop) | 1.7-1.8 s | |
+| Bid fan-out, two clients, Mac to Chicago Linode | 39 ms | `smoke-bids` |
 
 Property v2 (cache key includes `_HLS_msn`, `_HLS_part`, `_HLS_skip`) is expected to restore about 2-3 s. See [akamai/README.md](akamai/README.md).
 
