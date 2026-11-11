@@ -1,0 +1,155 @@
+import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import websocket from '@fastify/websocket';
+import type { WebSocket } from 'ws';
+import type { Auction, BidErrorCode } from './auction.js';
+import type { Bus, DemoEvent } from './bus.js';
+import type { Recorder } from './recorder.js';
+
+export type ServerDeps = {
+  auction: Auction;
+  bus: Bus;
+  recorder: Recorder;
+  sellerKey: string;
+  now?: () => number;
+  logger?: FastifyBaseLogger;
+};
+
+const BID_STATUS: Record<BidErrorCode, number> = {
+  INVALID: 400,
+  NO_SUCH_LOT: 404,
+  OUTBID: 409,
+  DUPLICATE: 409,
+  LOT_CLOSED: 409,
+};
+
+const MAX_MONEY = 1_000_000;
+
+function isInt(v: unknown, min: number, max: number): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+}
+function asObject(body: unknown): Record<string, unknown> {
+  return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+}
+function fail(reply: FastifyReply, status: number, code: string, message: string) {
+  return reply.status(status).send({ error: { code, message } });
+}
+
+export function buildServer(deps: ServerDeps): FastifyInstance {
+  const { auction, bus, recorder, sellerKey } = deps;
+  const now = deps.now ?? Date.now;
+  const app: FastifyInstance = Fastify(deps.logger ? { loggerInstance: deps.logger } : { logger: false });
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, req, reply) => {
+    const status = err.statusCode && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    if (status >= 500) {
+      req.log.error({ err }, 'unhandled error');
+      return fail(reply, 500, 'INTERNAL', 'Internal error');
+    }
+    return fail(reply, status, 'INVALID', 'Malformed request');
+  });
+  app.setNotFoundHandler((_req, reply) => fail(reply, 404, 'NOT_FOUND', 'Not found'));
+
+  const sellerOnly = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (req.headers['x-seller-key'] !== sellerKey) {
+      return fail(reply, 401, 'UNAUTHORIZED', 'Seller key required');
+    }
+  };
+
+  // --- WebSocket fan-out: only bus events reach clients ---
+  const sockets = new Set<WebSocket>();
+  bus.onEvent((event: DemoEvent) => {
+    const payload = JSON.stringify(event);
+    for (const s of sockets) {
+      if (s.readyState === 1) s.send(payload);
+    }
+  });
+
+  void app.register(websocket);
+  void app.register(async (inst) => {
+    inst.get('/ws', { websocket: true }, (socket: WebSocket) => {
+      sockets.add(socket);
+      const drop = () => sockets.delete(socket);
+      socket.on('close', drop);
+      socket.on('error', drop);
+      socket.on('message', () => {});
+      socket.send(JSON.stringify({ type: 'hello', state: auction.state(), serverNow: now() }));
+    });
+  });
+
+  app.get('/api/health', async () => ({ data: { ok: true } }));
+  app.get('/api/state', async () => ({ data: auction.state(), serverNow: now() }));
+
+  app.post('/api/bids', async (req, reply) => {
+    const key = req.headers['idempotency-key'];
+    if (typeof key !== 'string' || key.trim() === '' || key.length > 128) {
+      return fail(reply, 400, 'INVALID', 'Idempotency-Key header required');
+    }
+    const b = asObject(req.body);
+    const bidder = typeof b.bidder === 'string' ? b.bidder.trim() : '';
+    if (typeof b.lotId !== 'string' || bidder === '' || bidder.length > 24) {
+      return fail(reply, 400, 'INVALID', 'lotId and bidder required');
+    }
+    const at = now();
+    const result = auction.placeBid({ lotId: b.lotId, amount: b.amount, bidder, idempotencyKey: key, now: at });
+    if (!result.ok) return fail(reply, BID_STATUS[result.code], result.code, `Bid rejected: ${result.code}`);
+    const highBid = result.lot.highBid as number;
+    await bus.publish(
+      `bids.${result.lot.id}`,
+      { type: 'bid', lotId: result.lot.id, amount: highBid, bidder, at },
+      key,
+    );
+    return { data: { accepted: true, highBid } };
+  });
+
+  app.post('/api/chat', async (req, reply) => {
+    const b = asObject(req.body);
+    const name = typeof b.name === 'string' ? b.name.trim().slice(0, 24).trim() : '';
+    const text = typeof b.text === 'string' ? b.text.trim().slice(0, 280).trim() : '';
+    if (name === '' || text === '') return fail(reply, 400, 'INVALID', 'name and text required');
+    await bus.publish('chat.main', { type: 'chat', name, text, at: now() });
+    return { data: { sent: true } };
+  });
+
+  app.post('/api/lots', { preHandler: sellerOnly }, async (req, reply) => {
+    const b = asObject(req.body);
+    const title = typeof b.title === 'string' ? b.title.trim() : '';
+    if (title === '' || title.length > 80) return fail(reply, 400, 'INVALID', 'title must be 1-80 chars');
+    if (!isInt(b.startPrice, 1, MAX_MONEY) || !isInt(b.minIncrement, 1, MAX_MONEY)) {
+      return fail(reply, 400, 'INVALID', 'startPrice and minIncrement must be integers 1-1000000');
+    }
+    const lot = auction.addLot({ title, startPrice: b.startPrice, minIncrement: b.minIncrement });
+    await bus.publish('lineup.current', { type: 'lot', lot });
+    return { data: lot };
+  });
+
+  app.post('/api/timer', { preHandler: sellerOnly }, async (req, reply) => {
+    const b = asObject(req.body);
+    if (typeof b.lotId !== 'string' || !isInt(b.seconds, 5, 600)) {
+      return fail(reply, 400, 'INVALID', 'lotId and integer seconds 5-600 required');
+    }
+    const lot = auction.startTimer(b.lotId, b.seconds, now());
+    if (!lot || lot.endsAt === null) return fail(reply, 404, 'NO_SUCH_LOT', 'No such lot');
+    await bus.publish(`timer.${lot.id}`, { type: 'timer', lotId: lot.id, endsAt: lot.endsAt });
+    return { data: lot };
+  });
+
+  async function setShow(live: boolean, reply: FastifyReply, log: FastifyRequest['log']) {
+    auction.setLive(live);
+    let recorderError = false;
+    try {
+      await (live ? recorder.start() : recorder.stop());
+    } catch (err) {
+      recorderError = true;
+      log.warn({ err }, 'recorder unavailable');
+    }
+    await bus.publish('show.state', { type: 'show', live });
+    if (recorderError) {
+      return reply.send({ data: { live }, error: { code: 'RECORDER_UNAVAILABLE', message: 'Recorder unavailable' } });
+    }
+    return reply.send({ data: { live } });
+  }
+  app.post('/api/show/start', { preHandler: sellerOnly }, (req, reply) => setShow(true, reply, req.log));
+  app.post('/api/show/stop', { preHandler: sellerOnly }, (req, reply) => setShow(false, reply, req.log));
+
+  return app;
+}
