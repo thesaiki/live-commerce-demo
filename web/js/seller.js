@@ -118,7 +118,9 @@ goBtn.addEventListener('click', async () => {
     stopBtn.disabled = false;
   } catch (err) {
     console.error('Go live failed', err);
-    errorEl.textContent = `Could not go live: ${err.message}`;
+    errorEl.textContent = /HTTP 500/.test(err.message)
+      ? 'Stream already in use by another publisher (OBS/SRT/another tab?). Stop it and try again.'
+      : `Could not go live: ${err.message}`;
     setState('failed');
     releaseLocal();
     goBtn.disabled = false;

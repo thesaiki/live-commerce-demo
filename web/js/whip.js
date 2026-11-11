@@ -40,10 +40,16 @@ export async function publishWhip(stream, url, { maxBitrate = 2_500_000 } = {}) 
         const rest = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264');
         if (h264.length) transceiver.setCodecPreferences([...h264, ...rest]);
       }
-      const params = transceiver.sender.getParameters();
-      if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-      params.encodings[0].maxBitrate = maxBitrate;
-      await transceiver.sender.setParameters(params);
+      // Safari/Firefox may report no encodings before negotiation; this is best-effort only.
+      try {
+        const params = transceiver.sender.getParameters();
+        if (params.encodings && params.encodings.length) {
+          params.encodings[0].maxBitrate = maxBitrate;
+          await transceiver.sender.setParameters(params);
+        }
+      } catch (err) {
+        console.warn('setParameters(maxBitrate) skipped', err);
+      }
     }
 
     await pc.setLocalDescription(await pc.createOffer());
@@ -57,7 +63,19 @@ export async function publishWhip(stream, url, { maxBitrate = 2_500_000 } = {}) 
     if (res.status !== 201) throw new Error(`WHIP POST failed: HTTP ${res.status}`);
     const loc = res.headers.get('Location');
     if (loc) sessionUrl = resolveLocation(loc, url);
-    await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+    try {
+      await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+    } catch (err) {
+      // Free app/stream on the server before surfacing the error.
+      if (sessionUrl) {
+        try {
+          await fetch(sessionUrl, { method: 'DELETE' });
+        } catch (delErr) {
+          console.warn('WHIP DELETE failed', delErr);
+        }
+      }
+      throw err;
+    }
   } catch (err) {
     pc.close();
     throw err;
