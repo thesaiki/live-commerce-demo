@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { JetStreamApiError } from '@nats-io/jetstream';
-import { ensureStream, isStreamNotFound } from '../src/bus.js';
+import { nanos } from '@nats-io/transport-node';
+import { ensureStream, isStreamNotFound, streamConfig } from '../src/bus.js';
 
 const cfg = { name: 'DEMO', subjects: ['a.>'] };
 const notFound = () => new JetStreamApiError({ code: 404, err_code: 10059, description: 'stream not found' });
@@ -27,5 +28,14 @@ describe('ensureStream', () => {
   it('isStreamNotFound rejects plain errors', () => {
     expect(isStreamNotFound(new Error('stream not found'))).toBe(false);
     expect(isStreamNotFound(notFound())).toBe(true);
+  });
+  it('stream config bounds retention: 24h max_age (ns) and 512MiB max_bytes, applied via update', async () => {
+    const full = streamConfig();
+    expect(full.max_age).toBe(nanos(24 * 60 * 60 * 1000));
+    expect(full.max_age).toBe(86_400_000_000_000);
+    expect(full.max_bytes).toBe(512 * 1024 * 1024);
+    const update = vi.fn(async () => ({}));
+    await ensureStream({ streams: { update, add: async () => ({}) } }, full);
+    expect(update).toHaveBeenCalledWith('DEMO', expect.objectContaining({ max_age: 86_400_000_000_000, max_bytes: 536_870_912 }));
   });
 });

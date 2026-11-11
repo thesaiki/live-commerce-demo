@@ -339,6 +339,109 @@ describe('bid-api server', () => {
     b.ws.close();
   });
 
+  const listen = async (app: FastifyInstance) => {
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const addr = app.server.address();
+    return typeof addr === 'object' && addr ? addr.port : 0;
+  };
+  const until = async (fn: () => boolean, ms = 1000) => {
+    const end = Date.now() + ms;
+    while (!fn() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    expect(fn()).toBe(true);
+  };
+
+  it('ws: a frame over 1 KiB closes the socket with 1009', async () => {
+    const { app } = setup();
+    const port = await listen(app);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await new Promise((r) => ws.on('open', r));
+    let code = 0;
+    ws.on('close', (c) => (code = c));
+    ws.on('error', () => {});
+    ws.send('x'.repeat(2048));
+    await until(() => code !== 0);
+    expect(code).toBe(1009);
+  });
+
+  it('ws: socket cap rejects the (cap+1)th connection with 1013', async () => {
+    const bus = createMemoryBus();
+    const app = buildServer({ auction: new Auction(), bus, recorder: okRecorder(), sellerKey: KEY, maxSockets: 2 });
+    apps.push(app);
+    const port = await listen(app);
+    const open = (): Promise<{ ws: WebSocket; code: () => number }> =>
+      new Promise((resolve, reject) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+        let code = 0;
+        ws.on('close', (c) => (code = c));
+        ws.on('error', reject);
+        ws.on('open', () => resolve({ ws, code: () => code }));
+      });
+    const a = await open();
+    const b = await open();
+    const c = await open();
+    await until(() => c.code() !== 0);
+    expect(c.code()).toBe(1013);
+    expect(a.code()).toBe(0);
+    expect(b.code()).toBe(0);
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it('two simultaneous equal bids: exactly one 200, one 409 OUTBID, one ws bid event', async () => {
+    const { app } = setup();
+    const lotId = await makeLotWithTimer(app);
+    const port = await listen(app);
+    const msgs: Array<Record<string, unknown>> = [];
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    ws.on('message', (m) => msgs.push(JSON.parse(m.toString()) as Record<string, unknown>));
+    await until(() => msgs.length >= 1 || ws.readyState === 3);
+    const bid = (k: string, bidder: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/bids',
+        headers: { 'idempotency-key': k },
+        payload: { lotId, amount: 50, bidder },
+      });
+    const [r1, r2] = await Promise.all([bid('k1', 'ann'), bid('k2', 'bob')]);
+    expect([r1.statusCode, r2.statusCode].sort()).toEqual([200, 409]);
+    const loser = r1.statusCode === 409 ? r1 : r2;
+    expect(loser.json().error.code).toBe('OUTBID');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(msgs.filter((m) => m.type === 'bid')).toHaveLength(1);
+    ws.close();
+  });
+
+  it('duplicate PubAck on a newly accepted bid: warns, re-publishes without msgId, returns 200', async () => {
+    const inner = createMemoryBus();
+    const calls: Array<string | undefined> = [];
+    const bus: Bus = {
+      ...inner,
+      publish: async (subject, event, msgId) => {
+        calls.push(msgId);
+        await inner.publish(subject, event, msgId);
+        return { duplicate: msgId === 'dupkey' };
+      },
+    };
+    const heard: DemoEvent[] = [];
+    bus.onEvent((e) => heard.push(e));
+    const warn = vi.fn();
+    const logger = { warn, error: vi.fn(), info: vi.fn(), debug: vi.fn(), trace: vi.fn(), fatal: vi.fn(), child: () => logger, level: 'info', silent: vi.fn() } as never;
+    const app = buildServer({ auction: new Auction(), bus, recorder: okRecorder(), sellerKey: KEY, logger });
+    apps.push(app);
+    const lotId = await makeLotWithTimer(app);
+    heard.length = 0;
+    calls.length = 0;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bids',
+      headers: { 'idempotency-key': 'dupkey' },
+      payload: { lotId, amount: 20, bidder: 'ann' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(calls).toEqual(['dupkey', undefined]);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ key: 'dupkey' }), expect.stringContaining('deduplicated'));
+  });
+
   describe('bus failures', () => {
     function flaky() {
       const inner = createMemoryBus();
@@ -347,7 +450,7 @@ describe('bid-api server', () => {
         publish: async (subject, event, msgId) => {
           if (state.fail) throw new Error('nats down');
           state.published.push({ subject, msgId });
-          await inner.publish(subject, event, msgId);
+          return inner.publish(subject, event, msgId);
         },
         onEvent: (h) => inner.onEvent(h),
         close: () => inner.close(),

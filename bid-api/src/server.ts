@@ -15,7 +15,12 @@ export type ServerDeps = {
   logger?: FastifyBaseLogger;
   /** WebSocket ping interval in ms (default 30000). */
   heartbeatMs?: number;
+  /** Max concurrent WebSocket clients (default 2000); extras are closed with 1013. */
+  maxSockets?: number;
 };
+
+export const WS_MAX_PAYLOAD = 1024;
+export const DEFAULT_MAX_SOCKETS = 2000;
 
 export const MAX_WS_BUFFERED = 1024 * 1024;
 
@@ -85,13 +90,12 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     subject: string,
     event: DemoEvent,
     msgId?: string,
-  ): Promise<boolean> => {
+  ): Promise<{ duplicate: boolean } | null> => {
     try {
-      await bus.publish(subject, event, msgId);
-      return true;
+      return await bus.publish(subject, event, msgId);
     } catch (err) {
       log.error({ err, subject }, 'bus publish failed');
-      return false;
+      return null;
     }
   };
   const busDown = (reply: FastifyReply) => fail(reply, 503, 'BUS_UNAVAILABLE', 'Event bus unavailable, retry');
@@ -135,9 +139,14 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     clearInterval(heartbeat);
   });
 
-  void app.register(websocket);
+  const maxSockets = deps.maxSockets ?? DEFAULT_MAX_SOCKETS;
+  void app.register(websocket, { options: { maxPayload: WS_MAX_PAYLOAD } });
   void app.register(async (inst) => {
     inst.get('/ws', { websocket: true }, (socket: WebSocket) => {
+      if (sockets.size >= maxSockets) {
+        socket.close(1013, 'try again later');
+        return;
+      }
       sockets.add(socket);
       alive.set(socket, true);
       socket.on('pong', () => alive.set(socket, true));
@@ -176,7 +185,17 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     const highBid = result.lot.highBid as number;
     const subject = `bids.${result.lot.id}`;
     const event = { type: 'bid', lotId: result.lot.id, amount: highBid, bidder, at } as const;
-    if (!(await publish(req.log, subject, event, key))) {
+    const ack = await publish(req.log, subject, event, key);
+    if (ack?.duplicate) {
+      // A fresh bid whose key the broker already saw (key reuse across a restart within the dedupe
+      // window): the publish was dropped and nobody was told. 503 would loop (retry -> DUPLICATE ->
+      // same dropped republish), so re-publish once without a msgId so clients still hear the bid.
+      req.log.warn({ key, subject }, 'bid publish deduplicated by broker; re-publishing without msgId');
+      if (!(await publish(req.log, subject, event))) {
+        unpublished.set(key, { subject, event });
+        return busDown(reply);
+      }
+    } else if (!ack) {
       unpublished.set(key, { subject, event });
       if (unpublished.size > MAX_PENDING) {
         const oldest = unpublished.keys().next();

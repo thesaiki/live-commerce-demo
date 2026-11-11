@@ -10,12 +10,15 @@ export type DemoEvent =
   | { type: 'show'; live: boolean };
 
 export interface Bus {
-  publish(subject: string, event: DemoEvent, msgId?: string): Promise<void>;
+  /** Resolves with the broker's duplicate flag (true: dropped by msgId dedupe, nobody was notified). */
+  publish(subject: string, event: DemoEvent, msgId?: string): Promise<{ duplicate: boolean }>;
   onEvent(handler: (event: DemoEvent) => void): void;
   close(): Promise<void>;
 }
 
 export const STREAM_NAME = 'DEMO';
+export const STREAM_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const STREAM_MAX_BYTES = 512 * 1024 * 1024;
 export const STREAM_SUBJECTS = ['bids.>', 'chat.>', 'lineup.>', 'timer.>', 'show.>'];
 
 /** In-process bus for tests: delivers synchronously, no dedupe. */
@@ -24,6 +27,7 @@ export function createMemoryBus(): Bus {
   return {
     async publish(_subject, event) {
       for (const h of handlers) h(event);
+      return { duplicate: false };
     },
     onEvent(handler) {
       handlers.push(handler);
@@ -31,6 +35,18 @@ export function createMemoryBus(): Bus {
     async close() {
       handlers.length = 0;
     },
+  };
+}
+
+export function streamConfig() {
+  return {
+    name: STREAM_NAME,
+    subjects: STREAM_SUBJECTS,
+    retention: RetentionPolicy.Limits,
+    storage: StorageType.File,
+    duplicate_window: nanos(2 * 60 * 1000),
+    max_age: nanos(STREAM_MAX_AGE_MS),
+    max_bytes: STREAM_MAX_BYTES,
   };
 }
 
@@ -55,14 +71,7 @@ export async function ensureStream(
 export async function createNatsBus(url: string): Promise<Bus> {
   const nc: NatsConnection = await connect({ servers: url, maxReconnectAttempts: -1 });
   const jsm = await jetstreamManager(nc);
-  const cfg = {
-    name: STREAM_NAME,
-    subjects: STREAM_SUBJECTS,
-    retention: RetentionPolicy.Limits,
-    storage: StorageType.File,
-    duplicate_window: nanos(2 * 60 * 1000),
-  };
-  await ensureStream(jsm, cfg);
+  await ensureStream(jsm, streamConfig());
   const js = jetstream(nc);
   const handlers: Array<(event: DemoEvent) => void> = [];
 
@@ -92,7 +101,8 @@ export async function createNatsBus(url: string): Promise<Bus> {
 
   return {
     async publish(subject, event, msgId) {
-      await js.publish(subject, JSON.stringify(event), msgId ? { msgID: msgId } : undefined);
+      const ack = await js.publish(subject, JSON.stringify(event), msgId ? { msgID: msgId } : undefined);
+      return { duplicate: ack.duplicate === true };
     },
     onEvent(handler) {
       handlers.push(handler);
