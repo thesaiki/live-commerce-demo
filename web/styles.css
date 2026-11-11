@@ -15,6 +15,12 @@ main { padding:0 16px 24px; max-width:1100px; margin:0 auto; }
 
 .player { position:relative; width:100%; max-width:420px; aspect-ratio:9/16; max-height:80vh; margin:0 auto; background:#000; border-radius:12px; overflow:hidden; }
 .player video, .player .ovp { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#000; }
+.player .ovp { display:flex; align-items:center; justify-content:center; }
+.player .ovp > div, .player .ovp .op-wrapper, .player .ovp .ovenplayer, .player .ovp .op-player, .player .ovp .op-media-element-container { width:100% !important; height:100% !important; }
+.player .ovp .op-media-element-container { display:flex; align-items:center; justify-content:center; }
+.player .ovp video { position:static; width:100%; height:100%; object-fit:contain; margin:auto; }
+.hint { margin:6px 0 0; font-size:13px; color:#f5b942; min-height:0; }
+.hint:empty { display:none; }
 .player .ovp[hidden], .player video[hidden] { display:none; }
 .badges { position:absolute; top:8px; left:8px; right:8px; display:flex; gap:6px; flex-wrap:wrap; z-index:2; pointer-events:none; }
 .badge { background:rgba(0,0,0,.65); padding:2px 8px; border-radius:999px; font-size:12px; font-variant-numeric:tabular-nums; }

@@ -83,8 +83,20 @@ function startStats(pc) {
   }, 1000);
 }
 
+function reportCapture(stream) {
+  const track = stream.getVideoTracks()[0];
+  const st = track ? track.getSettings() : {};
+  if (st.width && st.height) {
+    $('sending').textContent = `${st.width}x${st.height}`;
+    $('orientation-hint').textContent = st.width > st.height
+      ? 'Camera is sending landscape \u2014 hold the phone upright for full-screen portrait.'
+      : '';
+  }
+}
+
 function releaseLocal() {
   stopStats();
+  $('orientation-hint').textContent = '';
   if (localStream) localStream.getTracks().forEach((t) => t.stop());
   localStream = null;
   localVideo.srcObject = null;
@@ -98,12 +110,14 @@ goBtn.addEventListener('click', async () => {
   try {
     localStream = await navigator.mediaDevices.getUserMedia({
       video: {
-        ...(camSel.value ? { deviceId: { exact: camSel.value } } : {}),
-        width: { ideal: 720 }, height: { ideal: 1280 }, frameRate: 30,
+        ...(camSel.value ? { deviceId: { exact: camSel.value } } : { facingMode: 'user' }),
+        width: { ideal: 720 }, height: { ideal: 1280 },
+        aspectRatio: { ideal: 9 / 16 }, frameRate: { ideal: 30 },
       },
       audio: micSel.value ? { deviceId: { exact: micSel.value } } : true,
     });
     listDevices().catch(() => {});
+    reportCapture(localStream);
     localVideo.srcObject = localStream;
     $('obs-help').hidden = true;
     const whipUrl = `${location.origin}/live/app/stream?direction=whip${$('tcp').checked ? '&transport=tcp' : ''}`;
