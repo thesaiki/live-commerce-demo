@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Usage: node smoke-hls.mjs <baseUrl>   (e.g. https://localhost)
-const base = process.argv[2];
+// Usage: node smoke-hls.mjs <baseUrl> [--no-hold-check]   (e.g. https://localhost)
+// --no-hold-check skips the assertion that the blocking reload was held >= 100 ms.
+const base = process.argv.slice(2).find((a) => !a.startsWith('--'));
 if (!base) {
   console.error('usage: smoke-hls.mjs <baseUrl>');
   process.exit(1);
@@ -39,19 +40,58 @@ try {
   assert(sc && /CAN-BLOCK-RELOAD=YES/.test(sc[0]), 'no CAN-BLOCK-RELOAD=YES in SERVER-CONTROL');
   console.log(`part duration ${dur}; ${sc[0]}`);
 
-  // Blocking playlist reload: ask for the next media sequence, part 0 (preserving the session param).
+  // Blocking playlist reload: request a FUTURE part (the one after the newest part in the playlist),
+  // preserving the existing query (session). A correct origin holds the request until the part exists;
+  // a CDN answering from a stale cache returns instantly (or without the part).
   const mediaUrl = new URL(variants[0].uri, masterUrl);
-  const msn = parseInt((media.match(/#EXT-X-MEDIA-SEQUENCE:(\d+)/) || [])[1], 10);
-  assert(Number.isInteger(msn), 'no #EXT-X-MEDIA-SEQUENCE');
-  const nextMsn = msn + (media.match(/#EXTINF:/g) || []).length;
-  mediaUrl.searchParams.set('_HLS_msn', String(nextMsn));
-  mediaUrl.searchParams.set('_HLS_part', '0');
-  const t0 = performance.now();
-  const blocked = await get(mediaUrl);
-  const ms = Math.round(performance.now() - t0);
-  const partRe = new RegExp(`part_\\d+_${nextMsn}_0_`);
-  assert(partRe.test(blocked), `blocking reload (msn=${nextMsn}, part=0) response has no matching part URI`);
-  console.log(`blocking reload msn=${nextMsn} part=0 OK in ${ms} ms`);
+  const noHoldCheck = process.argv.includes('--no-hold-check');
+  const MIN_HOLD_MS = 100;
+  const ATTEMPTS = noHoldCheck ? 1 : 3; // the wait is uniform in 0..part-target; retry if the part was imminent
+
+  // Returns the {msn, part} that follows the last #EXT-X-PART in a media playlist.
+  function nextPart(text) {
+    const lns = text.split('\n').map((l) => l.trim());
+    const partTarget = parseFloat((text.match(/#EXT-X-PART-INF:[^\n]*PART-TARGET=([0-9.]+)/) || [])[1]);
+    assert(partTarget > 0, 'no PART-TARGET in #EXT-X-PART-INF');
+    let lastIdx = -1;
+    lns.forEach((l, i) => {
+      if (l.startsWith('#EXT-X-PART:')) lastIdx = i;
+    });
+    assert(lastIdx >= 0, 'no #EXT-X-PART in playlist');
+    const m = lns[lastIdx].match(/URI="[^"]*part_\d+_(\d+)_(\d+)_/);
+    assert(m, `cannot parse msn/part from ${lns[lastIdx]}`);
+    const lastMsn = parseInt(m[1], 10);
+    const lastPart = parseInt(m[2], 10);
+    // Segment complete if an #EXTINF follows the last part, or it was the last part that fits in the segment.
+    const extinf = lns.slice(lastIdx + 1).find((l) => l.startsWith('#EXTINF:'));
+    const segDur = extinf ? parseFloat(extinf.slice(8)) : NaN;
+    const partsPerSeg = Number.isFinite(segDur) ? Math.round(segDur / partTarget) : Infinity;
+    const complete = Boolean(extinf) || lastPart + 1 >= partsPerSeg;
+    return complete ? { msn: lastMsn + 1, part: 0 } : { msn: lastMsn, part: lastPart + 1 };
+  }
+
+  let held = 0;
+  let target;
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
+    const fresh = attempt === 1 ? media : await get(mediaUrl);
+    target = nextPart(fresh);
+    const reloadUrl = new URL(mediaUrl);
+    reloadUrl.searchParams.set('_HLS_msn', String(target.msn));
+    reloadUrl.searchParams.set('_HLS_part', String(target.part));
+    const t0 = performance.now();
+    const blocked = await get(reloadUrl); // non-200 throws
+    held = Math.round(performance.now() - t0);
+    assert(
+      new RegExp(`part_\\d+_${target.msn}_${target.part}_`).test(blocked),
+      `blocking reload (msn=${target.msn}, part=${target.part}) response does not contain the requested part`,
+    );
+    if (noHoldCheck || held >= MIN_HOLD_MS) break;
+    console.log(`attempt ${attempt}: answered in ${held} ms (< ${MIN_HOLD_MS} ms), retrying with a fresh playlist`);
+  }
+  console.log(`blocking reload msn=${target.msn} part=${target.part} returned HTTP 200 with part; held ${held} ms`);
+  if (!noHoldCheck) {
+    assert(held >= MIN_HOLD_MS, `blocking reload was not held (answered in ${held} ms < ${MIN_HOLD_MS} ms): stale cache?`);
+  }
   console.log('smoke-hls OK');
 } catch (err) {
   console.error(`smoke-hls FAILED: ${err.message}`);
