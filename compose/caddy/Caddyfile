@@ -1,0 +1,23 @@
+{
+	# ACME_CA defaults to Let's Encrypt production in docker-compose.yml when unset/empty.
+	acme_ca {$ACME_CA}
+}
+
+{$SITE_HOST:localhost} {
+	# SITE_HOST=localhost: Caddy automatically issues from its internal CA (same as `tls internal`).
+	# Any public hostname (<ip>.nip.io) uses ACME via the global acme_ca above.
+
+	encode zstd gzip
+
+	handle_path /live/* {
+		# WebSocket upgrades (WebRTC signalling) pass through reverse_proxy.
+		reverse_proxy ome:3333 {
+			flush_interval -1
+		}
+	}
+
+	handle {
+		root * /srv
+		file_server
+	}
+}

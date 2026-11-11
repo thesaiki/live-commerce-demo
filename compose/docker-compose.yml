@@ -6,7 +6,8 @@ services:
       OME_HOST_IP: ${OME_HOST_IP:?set OME_HOST_IP in .env}
       OME_ACCESS_TOKEN: ${OME_ACCESS_TOKEN:?set OME_ACCESS_TOKEN in .env}
     volumes:
-      - ./ome/Server.xml:/opt/ovenmediaengine/bin/origin_conf/Server.xml:ro
+      # Directory mounts (not single files): rsync replaces files via rename, which a file bind mount would not follow.
+      - ./ome:/opt/ovenmediaengine/bin/origin_conf:ro
       - records:/opt/ovenmediaengine/records
     ports:
       - "1935:1935"
@@ -28,7 +29,7 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy:/etc/caddy:ro
       - ../web:/srv:ro
       - caddy_data:/data
       - caddy_config:/config

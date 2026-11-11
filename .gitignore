@@ -1,5 +1,7 @@
 *.tfstate*
 .terraform/
 terraform.tfvars
-compose/.env
+compose/.env*
+!compose/.env.example
+*.auto.tfvars
 .DS_Store
