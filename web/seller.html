@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Commerce - Seller</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="bar"><a href="/">&larr; Home</a><h1>Seller</h1><span class="pill" id="state">idle</span></header>
+<main>
+  <section class="panel">
+    <h2>Go live from this browser (WHIP)</h2>
+    <div class="row">
+      <select id="cam" aria-label="Camera"></select>
+      <select id="mic" aria-label="Microphone"></select>
+    </div>
+    <div class="row">
+      <button id="go" class="primary" type="button">Go live</button>
+      <button id="stop" type="button" disabled>Stop</button>
+      <label><input type="checkbox" id="tcp"> TCP fallback</label>
+    </div>
+    <div class="err" id="error" role="alert"></div>
+  </section>
+
+  <section class="monitors" style="margin-top:16px">
+    <div class="monitor">
+      <h2>You're sending</h2>
+      <div class="player">
+        <video id="local" playsinline muted autoplay></video>
+        <div class="overlay" id="obs-help">
+          <div>
+            <strong>Pushing from OBS instead?</strong>
+            <pre id="srt-url"></pre>
+            <pre id="rtmp-url"></pre>
+          </div>
+        </div>
+        <div class="badges"><span class="badge" id="sending">--</span></div>
+      </div>
+    </div>
+    <div class="monitor">
+      <h2>Buyers see</h2>
+      <div class="player">
+        <video id="remote" playsinline muted controls></video>
+        <div class="badges">
+          <span class="badge" id="latency">Latency --</span>
+          <span class="badge" id="level">--</span>
+        </div>
+        <div class="overlay" id="offline" hidden><strong>Offline &mdash; waiting for seller</strong></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>OBS / SRT instructions</h2>
+    <p class="muted">In OBS: Settings &rarr; Stream &rarr; Custom. Use either URL below (stream key empty for SRT).</p>
+    <p>SRT: <code id="srt-url2"></code></p>
+    <p>RTMP: <code id="rtmp-url2"></code></p>
+    <p class="muted">The "Buyers see" monitor confirms the stream is being packaged however you publish.</p>
+  </section>
+</main>
+<script src="/config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js"></script>
+<script type="module" src="/js/seller.js"></script>
+</body>
+</html>
