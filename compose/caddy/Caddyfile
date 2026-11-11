@@ -28,7 +28,7 @@
 	handle {
 		# Phones must never run stale page code (HLS under /live/* is untouched).
 		@pagecode {
-			path / *.html *.js /config.js
+			path / *.html *.js *.css /config.js
 		}
 		header @pagecode Cache-Control "no-cache"
 		root * /srv
