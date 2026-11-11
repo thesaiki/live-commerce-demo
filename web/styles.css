@@ -47,3 +47,15 @@ code, pre { font:13px ui-monospace,Menlo,monospace; background:var(--bg); border
 code { padding:1px 5px; word-break:break-all; }
 pre { padding:10px; overflow-x:auto; margin:6px 0; white-space:pre-wrap; word-break:break-all; }
 .err { color:var(--bad); font-size:14px; min-height:1.2em; }
+
+.row input { flex:1 1 120px; min-width:0; padding:8px; border-radius:8px; background:var(--bg); color:var(--text); border:1px solid #333a4a; font:inherit; }
+.lot-title { font-size:20px; font-weight:600; margin-bottom:8px; overflow-wrap:anywhere; }
+.lot-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:12px; margin-bottom:12px; }
+.lot-grid .big { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
+.lot-grid > div > div { overflow-wrap:anywhere; }
+.lot button.primary { width:100%; }
+.feed { list-style:none; margin:0 0 8px; padding:0; max-height:220px; overflow-y:auto; font-size:14px; }
+.feed li { padding:3px 0; overflow-wrap:anywhere; }
+.feed .who { font-weight:600; margin-right:6px; }
+.warn { color:var(--warn); font-size:14px; min-height:1.2em; }
+.warn:empty, .err:empty { min-height:0; }

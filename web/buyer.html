@@ -24,6 +24,30 @@
   <div class="controls">
     <button id="cohost" type="button">Co-host (WebRTC)</button>
   </div>
+  <section class="panel lot" id="lot-card">
+    <h2>Current lot</h2>
+    <div class="lot-title" id="lot-title">No lot yet</div>
+    <div class="lot-grid">
+      <div><span class="muted">High bid</span><div class="big" id="lot-bid">--</div></div>
+      <div><span class="muted">High bidder</span><div id="lot-bidder">--</div></div>
+      <div><span class="muted">Time left</span><div class="big" id="lot-timer">--</div></div>
+    </div>
+    <button id="bid" class="primary" type="button" disabled>Bid</button>
+    <div class="err" id="bid-error" role="alert"></div>
+  </section>
+  <section class="panel">
+    <h2>Chat <span class="muted" id="chat-as"></span></h2>
+    <form class="row" id="name-form" hidden>
+      <input id="name-input" maxlength="24" autocomplete="nickname" placeholder="Pick a display name" aria-label="Display name">
+      <button type="submit">Save name</button>
+    </form>
+    <ul class="feed" id="chat-list"></ul>
+    <form class="row" id="chat-form">
+      <input id="chat-input" maxlength="280" autocomplete="off" placeholder="Say something..." aria-label="Chat message">
+      <button type="submit">Send</button>
+    </form>
+    <div class="err" id="chat-error" role="alert"></div>
+  </section>
 </main>
 <script src="/config.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.20/dist/hls.min.js"></script>

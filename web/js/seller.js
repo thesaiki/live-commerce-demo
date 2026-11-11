@@ -1,5 +1,6 @@
 import { attachHls, hlsUrl } from './player.js';
 import { publishWhip } from './whip.js';
+import './seller-auction.js';
 
 const $ = (id) => document.getElementById(id);
 const stateEl = $('state');

@@ -1,4 +1,5 @@
 import { attachHls, hlsUrl, webrtcUrl } from './player.js';
+import './buyer-auction.js';
 
 const video = document.getElementById('video');
 const ovpEl = document.getElementById('ovp');

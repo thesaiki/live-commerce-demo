@@ -10,6 +10,49 @@
 <header class="bar"><a href="/">&larr; Home</a><h1>Seller</h1><span class="pill" id="state">idle</span></header>
 <main>
   <section class="panel">
+    <h2>Seller key</h2>
+    <div class="row"><input id="seller-key" type="password" autocomplete="off" placeholder="Seller key" aria-label="Seller key"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Show</h2>
+    <div class="row">
+      <button id="show-start" type="button">Start show</button>
+      <button id="show-stop" type="button">Stop show</button>
+      <span class="pill" id="show-state">show off</span>
+    </div>
+    <div class="warn" id="show-warn" role="status"></div>
+    <div class="err" id="show-error" role="alert"></div>
+  </section>
+
+  <section class="panel">
+    <h2>Lots and timer</h2>
+    <form class="row" id="lot-form">
+      <input id="lot-title" maxlength="80" required placeholder="Title" aria-label="Lot title">
+      <input id="lot-start" type="number" min="1" step="1" required placeholder="Start price" aria-label="Start price" value="10">
+      <input id="lot-inc" type="number" min="1" step="1" required placeholder="Min increment" aria-label="Minimum increment" value="5">
+      <button type="submit">Add lot</button>
+    </form>
+    <div class="row">
+      <button id="timer-start" type="button" disabled>Start 30 s timer</button>
+      <span id="lot-current" class="muted">No current lot</span>
+      <span id="lot-timer" class="badge">--</span>
+    </div>
+    <div class="err" id="lot-error" role="alert"></div>
+  </section>
+
+  <section class="monitors">
+    <div class="panel">
+      <h2>Chat</h2>
+      <ul class="feed" id="chat-list"></ul>
+    </div>
+    <div class="panel">
+      <h2>Bids</h2>
+      <ul class="feed" id="bid-list"></ul>
+    </div>
+  </section>
+
+  <section class="panel">
     <h2>Go live from this browser (WHIP)</h2>
     <div class="row">
       <select id="cam" aria-label="Camera"></select>
