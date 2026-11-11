@@ -17,11 +17,38 @@ services:
       - "10000:10000/tcp"
     # 3333 (LL-HLS/WebRTC signalling) and 8081 (API) stay on the compose network only.
 
+  nats:
+    image: nats:2.10.29-alpine
+    restart: unless-stopped
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    volumes:
+      - nats_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No host ports: 4222 and 8222 stay on the compose network only.
+
+  bid-api:
+    build: ../bid-api
+    restart: unless-stopped
+    environment:
+      NATS_URL: nats://nats:4222
+      PORT: "8080"
+      SELLER_KEY: ${SELLER_KEY:?set SELLER_KEY in .env}
+      # OME_API_URL deliberately unset: recording is deferred, bid-api uses the noop recorder.
+    depends_on:
+      nats:
+        condition: service_healthy
+    # No host ports: reached only through Caddy.
+
   caddy:
     image: caddy:2.8.4-alpine
     restart: unless-stopped
     depends_on:
       - ome
+      - bid-api
     environment:
       SITE_HOST: ${SITE_HOST}
       ACME_CA: ${ACME_CA:-https://acme-v02.api.letsencrypt.org/directory}
@@ -36,5 +63,6 @@ services:
 
 volumes:
   records:
+  nats_data:
   caddy_data:
   caddy_config:

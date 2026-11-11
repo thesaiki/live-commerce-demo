@@ -16,7 +16,21 @@
 		}
 	}
 
+	handle /api/* {
+		reverse_proxy bid-api:8080
+	}
+
+	# WebSocket upgrade passes through reverse_proxy.
+	handle /ws {
+		reverse_proxy bid-api:8080
+	}
+
 	handle {
+		# Phones must never run stale page code (HLS under /live/* is untouched).
+		@pagecode {
+			path / *.html *.js /config.js
+		}
+		header @pagecode Cache-Control "no-cache"
 		root * /srv
 		file_server
 	}

@@ -63,12 +63,12 @@ if [ -z "$LIVE_HLS_BASE" ]; then
   fi
 fi
 
-# Only sync directories that exist (bid-api arrives in Milestone 2).
+# Only sync directories that exist.
 DIRS=()
 for d in compose bid-api web; do
   if [ -d "$d" ]; then DIRS+=("$d"); fi
 done
-rsync -az --delete -e "ssh ${SSH_OPTS[*]}" "${DIRS[@]}" "root@${IP}:${REMOTE_DIR}/"
+rsync -az --delete --exclude node_modules --exclude dist -e "ssh ${SSH_OPTS[*]}" "${DIRS[@]}" "root@${IP}:${REMOTE_DIR}/"
 
 # rsync --delete restored the committed web/config.js; override it on every deploy.
 # Content is piped over stdin so the (pre-validated) value never passes through remote shell quoting.
@@ -90,6 +90,8 @@ echo "  Buyer:  https://${SITE_HOST}/buyer.html"
 echo "  Seller: https://${SITE_HOST}/seller.html"
 if [ "$LIVE_HLS_BASE" = "/live" ]; then HLS_FULL="https://${SITE_HOST}/live"; else HLS_FULL="$LIVE_HLS_BASE"; fi
 echo "  HLS:    ${HLS_FULL}/app/stream/abr.m3u8 (buyer playback; base from ${LIVE_HLS_SOURCE})"
+echo "  API:    https://${SITE_HOST}/api/health (WebSocket: wss://${SITE_HOST}/ws)"
+echo "  Seller key: terraform -chdir=infra output -raw seller_key"
 echo "  SRT:    srt://${IP}:9999?streamid=default%2Fapp%2Fstream"
 if grep -q '^ACME_CA=.\+' compose/.env; then
   echo "  Note: Let's Encrypt STAGING cert in use; browsers will warn until acme_staging=false."
