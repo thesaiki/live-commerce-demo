@@ -6,18 +6,32 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
+SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes)
 REMOTE_DIR=/opt/live-commerce
 
 # Write .env locally first (gitignored) so rsync --delete keeps it on the remote.
-terraform -chdir=infra output -raw env_file > compose/.env
-chmod 600 compose/.env
+ENV_TMP="$(umask 077 && mktemp compose/.env.XXXXXX)"
+trap 'rm -f "$ENV_TMP"' EXIT
+terraform -chdir=infra output -raw env_file > "$ENV_TMP"
+mv "$ENV_TMP" compose/.env
 IP="$(terraform -chdir=infra output -raw ipv4)"
 SITE_HOST="$(terraform -chdir=infra output -raw site_host)"
 
 echo "Waiting for cloud-init on ${IP} ..."
-until ssh "${SSH_OPTS[@]}" "root@${IP}" true 2>/dev/null; do sleep 5; done
-ssh "${SSH_OPTS[@]}" "root@${IP}" 'cloud-init status --wait' || true
+tries=0
+until ssh "${SSH_OPTS[@]}" "root@${IP}" true 2>/dev/null; do
+  tries=$((tries + 1))
+  if [ "$tries" -ge 60 ]; then
+    echo "ERROR: SSH to ${IP} not reachable after 300s" >&2
+    exit 1
+  fi
+  sleep 5
+done
+if ! ssh "${SSH_OPTS[@]}" "root@${IP}" 'cloud-init status --wait'; then
+  echo "ERROR: cloud-init failed; status follows" >&2
+  ssh "${SSH_OPTS[@]}" "root@${IP}" 'cloud-init status --long' >&2 || true
+  exit 1
+fi
 ssh "${SSH_OPTS[@]}" "root@${IP}" 'command -v docker >/dev/null && docker compose version >/dev/null'
 
 # Only sync directories that exist (bid-api arrives in Milestone 2).

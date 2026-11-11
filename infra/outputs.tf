@@ -1,5 +1,5 @@
 locals {
-  s3_endpoint = one([for r in linode_object_storage_key.replay.regions_details : r.s3_endpoint if r.id == var.region])
+  s3_endpoint = linode_object_storage_bucket.replay.s3_endpoint
 }
 
 output "ipv4" {
