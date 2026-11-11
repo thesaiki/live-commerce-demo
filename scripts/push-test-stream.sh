@@ -1,15 +1,22 @@
 #!/usr/bin/env bash
-# Push a synthetic 720p30 test stream (testsrc2 + 1 kHz tone) to OME over SRT or RTMP,
+# Push a synthetic portrait 720x1280 30fps test stream (testsrc2 + 1 kHz tone) to OME over SRT or RTMP,
 # with a burned-in wall clock (drawtext).
-# Usage: push-test-stream.sh <host> [srt|rtmp]
+# Usage: push-test-stream.sh <host> [srt|rtmp] [portrait|landscape]
+# Third arg 'landscape' pushes 1280x720 instead (regression check for OBS/SRT sources).
 #
 # Some ffmpeg builds (e.g. Homebrew's default) lack drawtext and/or SRT. When the local
 # ffmpeg cannot do what is needed, the script falls back to a containerised ffmpeg
 # (override the image with FFMPEG_IMAGE). Set FFMPEG_DOCKER=1 to force the container.
 set -euo pipefail
 
-HOST="${1:?usage: push-test-stream.sh <host> [srt|rtmp]}"
+HOST="${1:?usage: push-test-stream.sh <host> [srt|rtmp] [portrait|landscape]}"
 PROTO="${2:-srt}"
+ORIENT="${3:-portrait}"
+case "$ORIENT" in
+  portrait)  SIZE=720x1280; FS=72 ;;
+  landscape) SIZE=1280x720; FS=64 ;;
+  *) echo "unknown orientation: $ORIENT" >&2; exit 2 ;;
+esac
 FFMPEG_IMAGE="${FFMPEG_IMAGE:-lscr.io/linuxserver/ffmpeg:9.0.2-cli-ls89}"
 
 case "$PROTO" in
@@ -38,7 +45,7 @@ else
   case "$HOST" in localhost|127.0.0.1) HOST=host.docker.internal ;; esac
 fi
 
-VF="testsrc2=size=1280x720:rate=30,drawtext=fontfile=${FONT}:text='%{localtime\\:%T}':x=40:y=40:fontsize=64:fontcolor=white:box=1:boxcolor=black@0.6"
+VF="testsrc2=size=${SIZE}:rate=30,drawtext=fontfile=${FONT}:text='%{localtime\\:%T}':x=40:y=40:fontsize=${FS}:fontcolor=white:box=1:boxcolor=black@0.6"
 
 case "$PROTO" in
   srt)  URL="srt://${HOST}:9999?streamid=default%2Fapp%2Fstream&latency=200000" ;;

@@ -117,8 +117,7 @@
 								<Video>
 									<Name>v720</Name>
 									<Codec>h264</Codec>
-									<Width>1280</Width>
-									<Height>720</Height>
+									<Width>720</Width>
 									<Bitrate>2500000</Bitrate>
 									<Framerate>30</Framerate>
 									<Preset>faster</Preset>
@@ -126,8 +125,7 @@
 								<Video>
 									<Name>v480</Name>
 									<Codec>h264</Codec>
-									<Width>854</Width>
-									<Height>480</Height>
+									<Width>480</Width>
 									<Bitrate>1200000</Bitrate>
 									<Framerate>30</Framerate>
 									<Preset>faster</Preset>
@@ -135,8 +133,7 @@
 								<Video>
 									<Name>v360</Name>
 									<Codec>h264</Codec>
-									<Width>640</Width>
-									<Height>360</Height>
+									<Width>360</Width>
 									<Bitrate>700000</Bitrate>
 									<Framerate>30</Framerate>
 									<Preset>faster</Preset>

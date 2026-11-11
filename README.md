@@ -16,7 +16,7 @@ cp .env.example .env        # defaults target localhost
 docker compose up -d --build
 ```
 
-Open https://localhost/ (Caddy internal CA; accept the warning). Push a test stream with `scripts/push-test-stream.sh localhost srt`.
+Open https://localhost/ (Caddy internal CA; accept the warning). Push a test stream with `scripts/push-test-stream.sh localhost srt` (portrait 720x1280 by default; add `landscape` as a third arg for 1280x720). The transcode ladder sets only Width (720/480/360) so OME keeps the source aspect ratio: portrait gives 720x1280 / 480x854 / 360x640, landscape stays unsquashed.
 
 ## Deploy to Akamai Cloud
 
