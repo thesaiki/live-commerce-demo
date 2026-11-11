@@ -34,6 +34,8 @@ scripts/deploy.sh
 
 By default `acme_staging = true`: Caddy requests Let's Encrypt **staging** certs (untrusted, browsers warn, no rate limits). For the real demo set `acme_staging = false` in `terraform.tfvars`, re-run `terraform apply` and `scripts/deploy.sh`.
 
+Akamai AMD delivery for HLS (property as built, known issues, deploy with `LIVE_HLS_BASE`): see [akamai/README.md](akamai/README.md).
+
 ### Firewall
 
 | Proto | Ports | Source |
