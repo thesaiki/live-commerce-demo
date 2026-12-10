@@ -4,6 +4,8 @@ HLS playback is delivered through an AMD property built by hand in Control Cente
 
 ## As built (v1, active on production)
 
+Values shown as `your-…` are placeholders. Replace them with your own property name, CP code and Akamai hostname.
+
 | Item | Value |
 |------|-------|
 | Property | `your-property-name` |
